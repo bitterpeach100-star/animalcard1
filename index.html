@@ -1,0 +1,513 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <!-- 모바일 화면에 맞게 꽉 차고 스크롤되지 않도록 뷰포트 설정 -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>동물 기억력 카드 게임</title>
+    <!-- Tailwind CSS 로드 -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Tone.js 로드 (효과음 생성용) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+    
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Jua&display=swap');
+
+        body {
+            font-family: 'Jua', sans-serif; /* 귀여운 느낌의 폰트 적용 */
+            background: linear-gradient(135deg, #a8edea 0%, #fed6e3 100%);
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            overflow-x: hidden;
+        }
+
+        /* 3D 카드 뒤집기 애니메이션 관련 CSS */
+        .card-container {
+            perspective: 1000px; /* 3D 공간의 깊이감 설정 */
+            cursor: pointer;
+        }
+
+        .card-inner {
+            width: 100%;
+            height: 100%;
+            transition: transform 0.5s cubic-bezier(0.4, 0.2, 0.2, 1); /* 부드러운 애니메이션 */
+            transform-style: preserve-3d;
+            position: relative;
+        }
+
+        .card-container.flipped .card-inner,
+        .card-container.matched .card-inner {
+            transform: rotateY(180deg);
+        }
+
+        /* 공통 카드 면 스타일 */
+        .card-front, .card-back {
+            width: 100%;
+            height: 100%;
+            position: absolute;
+            backface-visibility: hidden; /* 뒷면일 때 안 보이게 설정 */
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            border-radius: 0.75rem;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+            user-select: none;
+        }
+
+        /* 게임 시작 전 뒷면 (물음표 혹은 패턴) */
+        .card-front {
+            background: linear-gradient(45deg, #ff9a9e 0%, #fecfef 99%, #fecfef 100%);
+            color: white;
+            font-size: 2rem;
+            border: 3px solid #fff;
+        }
+
+        /* 동물 그림이 있는 앞면 (실제로는 카드가 뒤집혔을 때 보여짐) */
+        .card-back {
+            background-color: white;
+            transform: rotateY(180deg);
+            font-size: 2.5rem;
+            border: 3px solid #fecfef;
+        }
+
+        /* 맞춘 카드의 이펙트 */
+        .card-container.matched .card-back {
+            background-color: #f0fdf4; /* 연한 녹색 바탕 */
+            border-color: #86efac;
+            animation: pulse-match 0.5s ease-in-out;
+        }
+
+        @keyframes pulse-match {
+            0% { transform: rotateY(180deg) scale(1); }
+            50% { transform: rotateY(180deg) scale(1.1); }
+            100% { transform: rotateY(180deg) scale(1); }
+        }
+
+        @keyframes pop-in {
+            0% { opacity: 0; transform: scale(0.5); }
+            100% { opacity: 1; transform: scale(1); }
+        }
+
+        .animate-pop {
+            animation: pop-in 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards;
+        }
+
+        /* 힌트 버튼 클릭 애니메이션 */
+        .btn-press:active {
+            transform: scale(0.95);
+        }
+
+        /* 오디오 시작 오버레이 */
+        #audio-overlay, #level-complete-overlay {
+            backdrop-filter: blur(5px);
+        }
+    </style>
+</head>
+<body class="text-gray-800">
+
+    <!-- 시작 및 오디오 권한 허용 오버레이 (브라우저 정책 상 클릭 필요) -->
+    <div id="audio-overlay" class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 transition-opacity duration-300">
+        <div class="bg-white p-8 rounded-2xl shadow-2xl text-center max-w-sm w-11/12 animate-pop">
+            <h1 class="text-3xl font-bold mb-4 text-pink-500">동물 기억력 게임 🐾</h1>
+            <p class="text-gray-600 mb-6 text-lg">같은 동물 카드를 찾아주세요!<br>소리가 포함되어 있습니다.</p>
+            <button id="start-btn" class="w-full bg-pink-500 hover:bg-pink-600 text-white font-bold py-3 px-6 rounded-xl text-xl btn-press transition-colors shadow-lg shadow-pink-300">
+                게임 시작하기
+            </button>
+        </div>
+    </div>
+
+    <!-- 레벨 클리어 오버레이 -->
+    <div id="level-complete-overlay" class="fixed inset-0 z-40 hidden flex items-center justify-center bg-black/50">
+        <div class="bg-white p-8 rounded-2xl shadow-2xl text-center max-w-sm w-11/12 animate-pop">
+            <div class="text-6xl mb-4">🎉</div>
+            <h2 id="level-complete-title" class="text-3xl font-bold mb-2 text-green-500">레벨 클리어!</h2>
+            <p id="level-complete-msg" class="text-gray-600 mb-6 text-lg">잘 하셨어요! 다음 레벨로 넘어갈까요?</p>
+            <button id="next-level-btn" class="w-full bg-green-500 hover:bg-green-600 text-white font-bold py-3 px-6 rounded-xl text-xl btn-press transition-colors shadow-lg shadow-green-300">
+                다음 레벨 가기
+            </button>
+        </div>
+    </div>
+
+    <!-- 게임 메인 화면 -->
+    <div class="container mx-auto px-4 py-6 flex-grow flex flex-col max-w-3xl">
+        <!-- 상단 헤더 (정보 표시) -->
+        <header class="flex justify-between items-end mb-6 bg-white/70 p-4 rounded-2xl shadow-sm">
+            <div>
+                <h1 class="text-2xl sm:text-3xl font-bold text-pink-600 mb-1">레벨 <span id="level-display" class="text-blue-600">1</span> <span class="text-lg text-gray-500">/ 10</span></h1>
+                <p class="text-gray-600 text-sm sm:text-base">클릭 횟수: <span id="moves-display" class="font-bold text-gray-800">0</span></p>
+            </div>
+            
+            <div class="flex gap-2">
+                <button id="hint-btn" class="bg-yellow-400 hover:bg-yellow-500 text-white font-bold py-2 px-4 rounded-xl btn-press transition-colors shadow-md flex items-center gap-2">
+                    <span>💡 힌트</span>
+                    <span id="hint-count" class="bg-white/30 px-2 py-0.5 rounded-full text-sm">3</span>
+                </button>
+                <button id="restart-btn" class="bg-gray-400 hover:bg-gray-500 text-white font-bold p-2 sm:px-4 rounded-xl btn-press transition-colors shadow-md" title="현재 레벨 다시하기">
+                    🔄 <span class="hidden sm:inline">다시시작</span>
+                </button>
+            </div>
+        </header>
+
+        <!-- 카드 게임 보드 -->
+        <!-- 카드가 동적으로 추가될 영역 -->
+        <main id="game-board" class="flex-grow flex flex-wrap justify-center content-center gap-2 sm:gap-3 lg:gap-4 p-2">
+            <!-- Cards will be generated here by JavaScript -->
+        </main>
+        
+        <!-- 하단 메시지 영역 -->
+        <div class="text-center mt-6 h-8 text-gray-700 font-medium">
+            <p id="game-message"></p>
+        </div>
+    </div>
+
+    <script>
+        // 20마리의 동물 이모지 리스트
+        const ALL_ANIMALS = ['🐶','🐱','🐭','🐹','🐰','🦊','🐻','🐼','🐨','🐯',
+                             '🦁','🐮','🐷','🐸','🐵','🐔','🐧','🦆','🦉','🦄'];
+        
+        // 레벨별 카드 쌍(Pairs)의 개수 설정 (레벨 1 ~ 10)
+        // 레벨 1: 2쌍 (4장), 레벨 10: 20쌍 (40장)
+        const LEVEL_CONFIG = {
+            1: 2,   2: 3,   3: 4,   4: 6,   5: 8,
+            6: 10,  7: 12,  8: 14,  9: 16,  10: 20
+        };
+
+        let currentLevel = 1;
+        let moves = 0;
+        let hintsRemaining = 3;
+        let matchedPairs = 0;
+        let cards = [];
+        
+        // 게임 상태 제어 변수
+        let hasFlippedCard = false;
+        let lockBoard = false;
+        let firstCard = null;
+        let secondCard = null;
+
+        // DOM 요소 캐싱
+        const board = document.getElementById('game-board');
+        const levelDisplay = document.getElementById('level-display');
+        const movesDisplay = document.getElementById('moves-display');
+        const hintBtn = document.getElementById('hint-btn');
+        const hintCountDisplay = document.getElementById('hint-count');
+        const restartBtn = document.getElementById('restart-btn');
+        const messageDisplay = document.getElementById('game-message');
+        const audioOverlay = document.getElementById('audio-overlay');
+        const startBtn = document.getElementById('start-btn');
+        const levelCompleteOverlay = document.getElementById('level-complete-overlay');
+        const nextLevelBtn = document.getElementById('next-level-btn');
+        const levelCompleteTitle = document.getElementById('level-complete-title');
+        const levelCompleteMsg = document.getElementById('level-complete-msg');
+
+        // 효과음 신디사이저 정의
+        let synth, polySynth, fmSynth;
+
+        function initAudio() {
+            // 카드를 뒤집을 때 나는 짧은 소리
+            synth = new Tone.Synth({
+                oscillator: { type: 'sine' },
+                envelope: { attack: 0.01, decay: 0.1, sustain: 0, release: 0.1 }
+            }).toDestination();
+            synth.volume.value = -10;
+
+            // 매칭 성공 시 화음
+            polySynth = new Tone.PolySynth(Tone.Synth, {
+                oscillator: { type: 'triangle' },
+                envelope: { attack: 0.02, decay: 0.2, sustain: 0.2, release: 0.2 }
+            }).toDestination();
+            polySynth.volume.value = -8;
+
+            // 매칭 실패 시 둔탁한 소리
+            fmSynth = new Tone.FMSynth({
+                modulationIndex: 12,
+                envelope: { attack: 0.01, decay: 0.3, sustain: 0, release: 0.1 }
+            }).toDestination();
+            fmSynth.volume.value = -12;
+        }
+
+        // 사운드 재생 헬퍼 함수
+        function playFlipSound() {
+            if (synth) synth.triggerAttackRelease("C5", "32n");
+        }
+
+        function playMatchSound() {
+            if (polySynth) polySynth.triggerAttackRelease(["C4", "E4", "G4"], "8n");
+        }
+
+        function playFailSound() {
+            if (fmSynth) fmSynth.triggerAttackRelease("C2", "8n");
+        }
+
+        function playWinSound() {
+            if (polySynth) {
+                const now = Tone.now();
+                polySynth.triggerAttackRelease(["C4", "E4", "G4"], "8n", now);
+                polySynth.triggerAttackRelease(["E4", "G4", "C5"], "8n", now + 0.2);
+                polySynth.triggerAttackRelease(["G4", "C5", "E5"], "4n", now + 0.4);
+            }
+        }
+
+        // 시작 버튼 이벤트 (오디오 컨텍스트 활성화)
+        startBtn.addEventListener('click', async () => {
+            await Tone.start(); // 브라우저 정책 우회 (사용자 상호작용 후 시작)
+            initAudio();
+            audioOverlay.classList.add('opacity-0');
+            setTimeout(() => {
+                audioOverlay.style.display = 'none';
+                startLevel(currentLevel);
+            }, 300);
+        });
+
+        // 레벨 다시시작
+        restartBtn.addEventListener('click', () => {
+            startLevel(currentLevel);
+        });
+
+        // 힌트 버튼 클릭 이벤트
+        hintBtn.addEventListener('click', useHint);
+
+        // 다음 레벨 버튼 클릭 이벤트
+        nextLevelBtn.addEventListener('click', () => {
+            levelCompleteOverlay.classList.add('hidden');
+            if (currentLevel < 10) {
+                currentLevel++;
+                startLevel(currentLevel);
+            } else {
+                // 게임 완전 클리어시 1레벨로 초기화 (또는 다른 로직)
+                currentLevel = 1;
+                startLevel(currentLevel);
+            }
+        });
+
+        // 카드 섞기 함수 (Fisher-Yates 알고리즘)
+        function shuffle(array) {
+            let currentIndex = array.length, randomIndex;
+            while (currentIndex !== 0) {
+                randomIndex = Math.floor(Math.random() * currentIndex);
+                currentIndex--;
+                [array[currentIndex], array[randomIndex]] = [array[randomIndex], array[currentIndex]];
+            }
+            return array;
+        }
+
+        // 특정 레벨의 게임을 시작하는 함수
+        function startLevel(level) {
+            // 상태 초기화
+            board.innerHTML = '';
+            moves = 0;
+            matchedPairs = 0;
+            hasFlippedCard = false;
+            lockBoard = false;
+            firstCard = null;
+            secondCard = null;
+            
+            // 힌트는 매 레벨마다 3개씩 지급 (혹은 누적할 수도 있음. 여기선 매 레벨 초기화)
+            hintsRemaining = 3;
+            
+            updateUI();
+            messageDisplay.innerText = "같은 동물 카드를 찾아보세요!";
+
+            const numPairs = LEVEL_CONFIG[level];
+            
+            // 동물 이모지 섞어서 필요한 만큼 뽑기
+            const shuffledAnimals = shuffle([...ALL_ANIMALS]);
+            const selectedAnimals = shuffledAnimals.slice(0, numPairs);
+            
+            // 카드 쌍 만들기 (두 개씩)
+            let cardValues = [...selectedAnimals, ...selectedAnimals];
+            // 최종 카드 섞기
+            cardValues = shuffle(cardValues);
+            
+            // 반응형 카드 크기 설정
+            // 카드 개수에 따라 크기를 조절하여 화면에 잘 맞도록 함
+            const totalCards = cardValues.length;
+            let cardSizeClass = "w-16 h-16 sm:w-20 sm:h-20 text-2xl sm:text-3xl"; // 기본 (작음)
+            
+            if (totalCards <= 8) {
+                cardSizeClass = "w-24 h-24 sm:w-32 sm:h-32 text-4xl sm:text-5xl";
+            } else if (totalCards <= 16) {
+                cardSizeClass = "w-20 h-20 sm:w-24 sm:h-24 text-3xl sm:text-4xl";
+            } else if (totalCards <= 24) {
+                cardSizeClass = "w-16 h-16 sm:w-20 sm:h-20 text-2xl sm:text-3xl";
+            } else {
+                cardSizeClass = "w-14 h-14 sm:w-16 sm:h-16 text-xl sm:text-2xl"; // 10레벨용 (매우 작음)
+            }
+
+            // DOM 요소 생성 및 이벤트 할당
+            cardValues.forEach((val, index) => {
+                const cardEl = document.createElement('div');
+                cardEl.classList.add('card-container', ...cardSizeClass.split(' '));
+                cardEl.dataset.animal = val; // 일치 여부 확인을 위한 데이터 속성
+                
+                // HTML 구조 구성 (앞면/뒷면)
+                cardEl.innerHTML = `
+                    <div class="card-inner shadow-md rounded-xl">
+                        <div class="card-front rounded-xl font-bold text-white shadow-sm border-2 border-white/50 flex items-center justify-center">
+                            ?
+                        </div>
+                        <div class="card-back rounded-xl flex items-center justify-center shadow-sm">
+                            ${val}
+                        </div>
+                    </div>
+                `;
+                
+                // 클릭 이벤트 등록
+                cardEl.addEventListener('click', flipCard);
+                board.appendChild(cardEl);
+                
+                // 생성 시 팝업 애니메이션 딜레이 적용 (예쁜 효과)
+                cardEl.classList.add('opacity-0');
+                setTimeout(() => {
+                    cardEl.classList.add('animate-pop');
+                    cardEl.classList.remove('opacity-0');
+                }, index * 30); // 순차적으로 등장
+            });
+        }
+
+        // UI 텍스트 업데이트 함수
+        function updateUI() {
+            levelDisplay.innerText = currentLevel;
+            movesDisplay.innerText = moves;
+            hintCountDisplay.innerText = hintsRemaining;
+            
+            if (hintsRemaining <= 0) {
+                hintBtn.classList.replace('bg-yellow-400', 'bg-gray-300');
+                hintBtn.classList.replace('hover:bg-yellow-500', 'hover:bg-gray-300');
+                hintBtn.classList.add('cursor-not-allowed');
+                hintBtn.classList.remove('btn-press');
+            } else {
+                hintBtn.classList.replace('bg-gray-300', 'bg-yellow-400');
+                hintBtn.classList.replace('hover:bg-gray-300', 'hover:bg-yellow-500');
+                hintBtn.classList.remove('cursor-not-allowed');
+                hintBtn.classList.add('btn-press');
+            }
+        }
+
+        function flipCard() {
+            // 보드가 잠겨있거나, 이미 뒤집힌 카드를 클릭한 경우 무시
+            if (lockBoard) return;
+            if (this.classList.contains('flipped') || this.classList.contains('matched')) return;
+            if (this === firstCard) return; // 동일 카드 더블클릭 방지
+
+            this.classList.add('flipped');
+            playFlipSound();
+
+            if (!hasFlippedCard) {
+                // 첫 번째 카드를 뒤집었을 때
+                hasFlippedCard = true;
+                firstCard = this;
+                return;
+            }
+
+            // 두 번째 카드를 뒤집었을 때
+            secondCard = this;
+            moves++;
+            updateUI();
+            checkForMatch();
+        }
+
+        function checkForMatch() {
+            const isMatch = firstCard.dataset.animal === secondCard.dataset.animal;
+
+            if (isMatch) {
+                disableCards();
+            } else {
+                unflipCards();
+            }
+        }
+
+        function disableCards() {
+            // 일치하는 경우
+            firstCard.classList.add('matched');
+            secondCard.classList.add('matched');
+            
+            // 효과음 재생
+            playMatchSound();
+            
+            matchedPairs++;
+            messageDisplay.innerText = "짝을 맞췄어요! 👏";
+            messageDisplay.classList.add('text-green-600', 'font-bold');
+            setTimeout(() => {
+                messageDisplay.innerText = "";
+                messageDisplay.classList.remove('text-green-600', 'font-bold');
+            }, 1000);
+
+            resetBoard();
+            
+            // 레벨 클리어 체크
+            if (matchedPairs === LEVEL_CONFIG[currentLevel]) {
+                handleLevelComplete();
+            }
+        }
+
+        function unflipCards() {
+            // 일치하지 않는 경우
+            lockBoard = true; // 다른 카드 클릭 방지
+            
+            // 약간의 딜레이 후 틀렸다는 소리 재생
+            setTimeout(playFailSound, 200);
+
+            setTimeout(() => {
+                firstCard.classList.remove('flipped');
+                secondCard.classList.remove('flipped');
+                resetBoard();
+            }, 800); // 0.8초간 보여준 후 뒤집기
+        }
+
+        function resetBoard() {
+            [hasFlippedCard, lockBoard] = [false, false];
+            [firstCard, secondCard] = [null, null];
+        }
+
+        function useHint() {
+            if (hintsRemaining <= 0 || lockBoard) return;
+            
+            hintsRemaining--;
+            updateUI();
+            lockBoard = true; // 힌트를 보는 동안 클릭 방지
+
+            // 아직 맞춰지지 않고 뒤집히지 않은 카드들 선택
+            const unMatchedCards = Array.from(document.querySelectorAll('.card-container:not(.matched):not(.flipped)'));
+            
+            // 일시적으로 뒤집어서 보여주기
+            unMatchedCards.forEach(card => card.classList.add('flipped'));
+            
+            // 힌트 사용 효과음
+            if (synth) synth.triggerAttackRelease("E5", "16n");
+
+            setTimeout(() => {
+                // 원래대로 돌려놓기 (단, 원래 첫번째 클릭해둔 카드가 있다면 그건 유지해야 함)
+                unMatchedCards.forEach(card => {
+                    if (card !== firstCard) {
+                         card.classList.remove('flipped');
+                    }
+                });
+                lockBoard = false;
+            }, 1000); // 1초간 보여줌
+        }
+
+        function handleLevelComplete() {
+            lockBoard = true;
+            setTimeout(() => {
+                playWinSound();
+                if (currentLevel === 10) {
+                    levelCompleteTitle.innerText = "게임 최종 클리어! 🏆";
+                    levelCompleteTitle.classList.replace('text-green-500', 'text-yellow-500');
+                    levelCompleteMsg.innerText = `대단해요! 모든 동물을 다 찾았어요.\n총 ${moves}번의 클릭이 필요했네요.`;
+                    nextLevelBtn.innerText = "처음부터 다시하기";
+                } else {
+                    levelCompleteTitle.innerText = `레벨 ${currentLevel} 클리어! 🎉`;
+                    levelCompleteTitle.classList.replace('text-yellow-500', 'text-green-500');
+                    levelCompleteMsg.innerText = "잘 하셨어요! 다음 레벨로 넘어갈까요?";
+                    nextLevelBtn.innerText = "다음 레벨 가기";
+                }
+                levelCompleteOverlay.classList.remove('hidden');
+            }, 500);
+        }
+
+        // 시작화면이 뜨도록 초기 대기
+        // (startBtn 클릭 시 게임이 시작됨)
+    </script>
+</body>
+</html>
